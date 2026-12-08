@@ -1,59 +1,57 @@
-import { Socket } from 'socket.io';
-import { RoomManger } from './RoomMangaer';
+import type { Socket } from "socket.io";
+import { RoomManger } from "./RoomMangaer";
 
-export interface User{
-    socket: Socket;
-    name: string;
-}
-let GLOBAL_ROOM_ID = 1;
+export interface User { socket: Socket; name: string }
 
-export class UserManagers{
-    private users: User[] = [];
-    private queue: String[] = [];
-    private roomManger: RoomManger;
-    constructor() {
-        this.users = [];
-        this.roomManger = new RoomManger();
+export class UserManagers {
+    private users = new Map<string, User>();
+    private waiting = new Set<string>();
+    private previous = new Map<string, string>();
+    private rooms = new RoomManger();
+
+    initHandler(socket: Socket) {
+        for (const event of ["offer", "answer", "ice-candidate"]) {
+            socket.on(event, payload => {
+                if (typeof payload?.roomId !== "string") return;
+                this.rooms.peer(socket.id, payload.roomId)?.socket.emit(event, payload);
+            });
+        }
+        socket.on("skip", ({ roomId }) => {
+            if (!this.rooms.peer(socket.id, roomId)) return;
+            const peer = this.rooms.close(socket.id);
+            if (peer) this.enqueue(peer.socket.id);
+            this.enqueue(socket.id);
+        });
     }
 
     addUser(socket: Socket, name: string) {
-        this.users.push({ socket, name });
-        this.queue.push(socket.id);
-        this.clearQueue();
-        this.initHandler(socket);
-     }
-    removeUser(socketId: string) {
-        this.users = this.users.filter(user => user.socket.id !== socketId);
-        this.queue = this.queue.filter(id => id !== socketId);
-        
+        if (this.users.has(socket.id)) return;
+        this.users.set(socket.id, { socket, name });
+        this.enqueue(socket.id);
     }
-    
-    clearQueue() { 
-        if (this.queue.length < 2) {
+
+    removeUser(id: string) {
+        this.waiting.delete(id);
+        this.users.delete(id);
+        const peer = this.rooms.close(id);
+        this.previous.delete(id);
+        for (const [key, value] of this.previous) {
+            if (value === id) this.previous.delete(key);
+        }
+        if (peer) this.enqueue(peer.socket.id);
+    }
+
+    private enqueue(id: string) {
+        const user = this.users.get(id);
+        if (!user) return;
+        for (const candidate of this.waiting) {
+            if (candidate === id || this.previous.get(id) === candidate || this.previous.get(candidate) === id) continue;
+            this.waiting.delete(candidate);
+            this.previous.set(id, candidate);
+            this.previous.set(candidate, id);
+            this.rooms.createRoom(this.users.get(candidate)!, user);
             return;
         }
-
-        const id1 = this.queue.shift();
-        const id2 = this.queue.shift();
-        const user1 = this.users.find(x => x.socket.id === id1);
-        const user2 = this.users.find(x => x.socket.id === id2);
-        if (user1 && user2) {
-           const room = this.roomManger.createRoom(user1, user2);
-
-        }
-    }
-    generate() { 
-        return GLOBAL_ROOM_ID++;
-    }
-    initHandler(socket: Socket) { 
-        socket.on("offer", ({ sdp, roomId }) => {
-            this.roomManger.onOffer(roomId, sdp);
-        })
-        socket.on("answer", ({ roomId, sdp }) => {
-            this.roomManger.onAnswer(roomId, sdp);
-        });
-        socket.on("ice-candidate", ({ roomId, candidate }) => {
-            this.roomManger.onIceCandidate(roomId, candidate, socket.id);
-        });
+        this.waiting.add(id);
     }
 }

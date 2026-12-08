@@ -1,19 +1,12 @@
-import { Socket } from "socket.io";
+import type { Socket } from "socket.io";
 import { UserManagers } from "../managers/UserManager";
 
 export class SocketHandler {
-    private userManager: UserManagers;
-    constructor() {
-        this.userManager = new UserManagers();
-    }
-    handleJoinRoom(socket: Socket, name: string) {
-        this.userManager.addUser(socket, name);
-    }
-
-    handleLeaveRoom(socket: Socket,name:String) {
-        this.userManager.removeUser(socket.id);
-    }
-    handleDisconnect(socket: Socket) {
-        this.userManager.removeUser(socket.id);
+    private users = new UserManagers();
+    attach(socket: Socket) {
+        this.users.initHandler(socket);
+        socket.on("join_room", ({ name }) => this.users.addUser(socket, name));
+        socket.on("leave_room", () => this.users.removeUser(socket.id));
+        socket.on("disconnect", () => this.users.removeUser(socket.id));
     }
 }

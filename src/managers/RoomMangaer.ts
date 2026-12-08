@@ -1,54 +1,34 @@
-import { User } from "./UserManager";
-
-
-let GLOBAL_ROOM_ID = 1;
-
-interface Room {
-    user1: User;
-    user2: User;
-    roomId: String;
-}
+import type { User } from "./UserManager";
 
 export class RoomManger {
-    private rooms : Map<String,Room>
-    constructor() { 
-        this.rooms = new Map<String,Room>();
-    }
-    createRoom(user1: User, user2: User) {
-        const roomId = this.generate();
-        this.rooms.set(roomId.toString(), { user1, user2, roomId: roomId.toString() })
-        
-        user1?.socket.emit("new-room", {
-            type: "send-offer",
-            roomId: roomId.toString()
-        })
-        user2?.socket.emit("new-room",{
-            type: "receive-offer",
-            roomId: roomId.toString()
-        })
-    }
-        onOffer(roomId:String, sdp:String) {
-            const user2 = this.rooms.get(roomId.toString())?.user2;
-            user2?.socket.emit("offer", {
-                sdp
-            })
+    private rooms = new Map<string, [User, User]>();
+    private membership = new Map<string, string>();
+    private nextId = 1;
+
+    createRoom(first: User, second: User) {
+        const roomId = String(this.nextId++);
+        this.rooms.set(roomId, [first, second]);
+        for (const user of [first, second]) {
+            this.membership.set(user.socket.id, roomId);
+            user.socket.emit("new-room", { roomId, type: user === first ? "send-offer" : "receive-offer" });
         }
+    }
 
-        onAnswer(roomId: String, sdp: String) {
-            const user1 = this.rooms.get(roomId.toString())?.user1;
-            user1?.socket.emit("answer", {
-                sdp
-            })
-         }
+    peer(socketId: string, roomId: string) {
+        if (this.membership.get(socketId) !== roomId) return;
+        return this.rooms.get(roomId)?.find(user => user.socket.id !== socketId);
+    }
 
-        onIceCandidate(roomId: String, candidate: object, senderSocketId: string) {
-            const room = this.rooms.get(roomId.toString());
-            if (!room) return;
-            const target = room.user1.socket.id === senderSocketId ? room.user2 : room.user1;
-            target?.socket.emit("ice-candidate", { candidate });
+    close(socketId: string) {
+        const roomId = this.membership.get(socketId);
+        if (!roomId) return;
+        const peer = this.peer(socketId, roomId);
+        this.membership.delete(socketId);
+        this.rooms.delete(roomId);
+        if (peer) {
+            this.membership.delete(peer.socket.id);
+            peer.socket.emit("peer-left", { roomId });
         }
-
-    generate() { 
-        return GLOBAL_ROOM_ID++;
+        return peer;
     }
 }
